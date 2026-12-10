@@ -5,8 +5,6 @@ import {
   deserializeAddress,
   deserializeDatum,
   guard,
-  type IFetcher,
-  type ISubmitter,
   mConStr0,
   mConStr1,
   mint,
@@ -37,7 +35,13 @@ import {
   vestingScriptAddress,
 } from "@contracts-library/meshjs";
 
-import { bundledBlueprint, findValidator } from "./contract.js";
+import {
+  bundledBlueprint,
+  findSettingsUtxo,
+  findValidator,
+  type ProtocolProvider,
+  type SettingsRef,
+} from "./contract.js";
 
 // Anticipo: sell the right to collect a pre-funded, time-released payment.
 //
@@ -45,6 +49,9 @@ import { bundledBlueprint, findValidator } from "./contract.js";
 // beneficiary is Anticipo's claim-right script. Whoever holds the flow's
 // claim-right NFT collects. This module builds the transactions; the rules
 // they must satisfy live on-chain (../../on-chain/lib/anticipo/rules.ak).
+// Purchases also read the contracts-library Settings instance named in
+// `AnticipoInput.settings`: while its `pause_protocol` is true the sale script
+// refuses every purchase. Claims and cancellations never read it.
 //
 // Like ./contract.ts, this module has no Node-only dependencies.
 
@@ -59,7 +66,7 @@ const LISTING_DEPOSIT_LOVELACE = 2_500_000n;
 /** How long a purchase stays valid. It needs an upper bound on-chain. */
 export const PURCHASE_TTL_MS = 120_000;
 
-export type AnticipoProvider = IFetcher & ISubmitter;
+export type AnticipoProvider = ProtocolProvider;
 
 /** The deployment-wide terms baked into the sale script. */
 export type AnticipoParams = {
@@ -79,6 +86,8 @@ export type AnticipoInput = {
   /** The wallet that pays, gets the change, and signs. */
   wallet: TxWallet;
   params: AnticipoParams;
+  /** The Settings instance whose `pause_protocol` stops purchases. */
+  settings: SettingsRef;
 };
 
 /** A flow as read from the chain. */
@@ -160,6 +169,7 @@ export class Anticipo {
   private readonly wallet: TxWallet;
   private readonly networkId: 0 | 1;
   private readonly params: AnticipoParams;
+  private readonly settings: SettingsRef;
   private readonly builder: TxBuilder;
 
   /** The claim-right script: NFT policy and vesting beneficiary at once. */
@@ -181,6 +191,7 @@ export class Anticipo {
     this.wallet = input.wallet;
     this.networkId = input.networkId;
     this.params = input.params;
+    this.settings = input.settings;
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
 
     const blueprint = bundledBlueprint;
@@ -204,6 +215,8 @@ export class Anticipo {
         input.params.treasuryKeyHash,
         input.params.feeLovelace,
         input.params.claimWindowMs,
+        input.settings.policyId,
+        input.settings.tokenName,
       ]),
       version: LANGUAGE_VERSION,
     };
@@ -404,14 +417,16 @@ export class Anticipo {
 
   /**
    * The parts of a purchase of `listed`, backed by `backing`, valid until
-   * `validUntil` (POSIX ms). `backing` is read as a reference input: the sale
-   * script checks it against the listing and it is never spent. The right
+   * `validUntil` (POSIX ms). `backing` and `settingsUtxo` are read as
+   * reference inputs: the sale script checks the flow against the listing and
+   * refuses the purchase while Settings is paused. Neither is spent. The right
    * goes to `buyerAddress`, whose key must sign: the sale script only accepts
    * a delivery to a signer.
    */
   buyPartsFor(
     listed: ListedRight,
     backing: UTxO,
+    settingsUtxo: UTxO,
     validUntil: number,
     buyerAddress: string,
   ): PartEntry[] {
@@ -424,6 +439,7 @@ export class Anticipo {
         label: "listing",
       }),
       referenceInput({ utxo: backing, label: "backing" }),
+      referenceInput({ utxo: settingsUtxo, label: "settings" }),
       output({
         address: listing.sellerAddress,
         value: { lovelace: listing.price - this.params.feeLovelace + lovelaceOf(utxo) },
@@ -444,11 +460,26 @@ export class Anticipo {
     ];
   }
 
+  /** The UTxO of the Settings instance purchases read. Throws if it is not on chain. */
+  findSettings = async (): Promise<UTxO> => {
+    const utxo = await findSettingsUtxo(this.provider, this.settings);
+    if (utxo === undefined) {
+      throw new Error("The Settings instance is not on chain; launch it before selling.");
+    }
+    return utxo;
+  };
+
   /** Buy a listed right. The wallet pays the price and receives the right. */
   buy = async (listed: ListedRight, backing: UTxO, now: number): Promise<BuiltTx> => {
     const { changeAddress } = await this.builder.readPayer(this.wallet);
     return this.builder.build(
-      this.buyPartsFor(listed, backing, now + PURCHASE_TTL_MS, changeAddress),
+      this.buyPartsFor(
+        listed,
+        backing,
+        await this.findSettings(),
+        now + PURCHASE_TTL_MS,
+        changeAddress,
+      ),
       { payer: this.wallet },
     );
   };

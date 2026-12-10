@@ -7,8 +7,9 @@ flow's **claim right** (an NFT) collects it. The holder can list the right at a
 fixed price; a buyer pays and takes over the right in one atomic transaction,
 then keeps collecting until the end.
 
-Status: the claim and sale rules below are implemented and tested on a local
-devnet. The Settings pause on purchases and the frontend are not built yet.
+Status: the claim and sale rules below, including the Settings pause on
+purchases, are implemented and tested on a local devnet. The frontend is not
+built yet.
 
 ## Actors
 
@@ -18,6 +19,7 @@ devnet. The Settings pause on purchases and the frontend are not built yet.
 | Holder | Whoever holds the claim right. Collects, lists, or withdraws a listing. |
 | Buyer | Pays the listed price and becomes the holder. |
 | Treasury | Receives the flat fee of every sale. |
+| Operator | Holds the key of the Settings instance; may pause and unpause purchases. |
 
 ## Assets
 
@@ -56,7 +58,15 @@ policy id are the same value.
 - **publish**: accepts registering the script's stake credential and nothing
   else. The registration deposit is therefore never refunded.
 
-### `sale(right_policy, vesting_script, treasury, fee, claim_window)`
+### Settings (contracts-library, unmodified)
+
+The typed Settings validator, shipped precompiled in `@contracts-library/meshjs`.
+One instance per deployment, identified by its NFT. Its applied value is
+`ProtocolSettings { pause_protocol: Bool }`; a change is proposed, then applied
+by the operator's key once the proposal's validity window has closed. A pending
+proposal has no effect until it is applied.
+
+### `sale(right_policy, vesting_script, treasury, fee, claim_window, settings_policy, settings_token_name)`
 
 Holds a listed right with this datum:
 
@@ -68,8 +78,11 @@ Holds a listed right with this datum:
 | `min_balance` | Lovelace the flow must still hold when bought. |
 | `end_time`, `recovery_time` | The flow's dates. |
 
-- **Cancel**: signed by the seller's key.
+- **Cancel**: signed by the seller's key. Does not read Settings.
 - **Buy**: see the next section.
+
+`settings_policy` and `settings_token_name` name the Settings NFT. They are
+parameters, so a buyer cannot bring a Settings UTxO of their own.
 
 ## The purchase guarantee
 
@@ -77,6 +90,9 @@ Creating a vesting output runs no script, so anyone can fabricate a flow or
 mint a right with nothing behind it. Anticipo therefore trusts nothing about
 issuance and checks the backing at purchase time. `Buy` requires:
 
+0. Purchases are open: a reference input holds the deployment's Settings NFT
+   and its applied value has `pause_protocol = False`. Without that reference
+   input the purchase fails.
 1. Exactly one input from the sale script (one listing per transaction).
 2. The listing input holds one unit of `right_name`.
 3. `min_balance > 0` and `price > fee`.
@@ -110,7 +126,9 @@ holder can collect at least `min_balance`. What can be collected before
 | Claim | holder | vesting spend, `claim_right` withdraw |
 | List | holder | none |
 | Cancel listing | seller | `sale` spend |
-| Buy | buyer | `sale` spend |
+| Buy | buyer | `sale` spend (reads Settings) |
+| Launch Settings | operator | Settings mint |
+| Pause / unpause (propose, then apply) | operator | Settings spend |
 | Recover | issuer, after `recovery_time` | vesting spend |
 
 ## Invariants
@@ -126,6 +144,8 @@ holder can collect at least `min_balance`. What can be collected before
 - A purchase delivers the right to a signer and never burns it.
 - Several flows may name the same right (anyone can add one). The holder can
   claim all of them; a purchase is only promised the one it references.
+- The pause stops purchases only. Claiming, listing and cancelling a listing
+  never read Settings, so the operator cannot freeze anyone's funds.
 
 ## Known limits
 
@@ -143,4 +163,6 @@ holder can collect at least `min_balance`. What can be collected before
 - Payment outputs are not tagged, so another protocol's script in the same
   transaction could be satisfied by the same output. Within Anticipo, rule 1
   prevents it.
+- The operator can stop all sales at any time, including a purchase already
+  signed but not yet on chain.
 - The contracts-library is pre-release and not audited.

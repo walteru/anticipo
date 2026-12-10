@@ -6,7 +6,7 @@ use anticipo/types.{
   BurnRight, Buy, Cancel, Listing, MintAction, MintRight, SaleAction,
 }
 use cardano/address.{Credential, Script}
-use cardano/assets.{PolicyId}
+use cardano/assets.{AssetName, PolicyId}
 use cardano/certificate.{Certificate}
 use cardano/transaction.{OutputReference, Transaction}
 use contracts_library/dao/utils.{token_name_from_ref}
@@ -56,13 +56,17 @@ validator claim_right(vesting_script: ScriptHash) {
 
 /// Holds a listed claim right. `fee` (lovelace) goes to `treasury` out of the
 /// price; `claim_window` (ms) is the least time a buyer keeps to claim before
-/// the flow's recovery time.
+/// the flow's recovery time. `settings_policy` and `settings_token_name` name
+/// the contracts-library Settings instance whose `pause_protocol` stops
+/// purchases; they must be parameters so a buyer cannot bring their own.
 validator sale(
   right_policy: PolicyId,
   vesting_script: ScriptHash,
   treasury: VerificationKeyHash,
   fee: Int,
   claim_window: Int,
+  settings_policy: PolicyId,
+  settings_token_name: AssetName,
 ) {
   spend(
     datum: Option<Listing>,
@@ -81,6 +85,8 @@ validator sale(
           treasury,
           fee,
           claim_window,
+          settings_policy,
+          settings_token_name,
           tx,
         )
       Cancel -> rules.valid_cancel(listing, tx)

@@ -10,7 +10,9 @@ use cardano/assets.{add, from_lovelace}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
+use contracts_library/settings/types.{SettingsDatum}
 use contracts_library/vesting/types.{VestedAsset, VestingDatum} as vesting_types
+use protocol_settings.{ProtocolSettings}
 
 // ------------------------------ FIXTURES -------------------------------------
 
@@ -36,6 +38,14 @@ const other_right = "right-2"
 const fee = 1_500_000
 
 const claim_window = 500
+
+const settings_policy =
+  #"11111111111111111111111111111111111111111111111111111111"
+
+const settings_token_name = "settings"
+
+const other_settings_policy =
+  #"22222222222222222222222222222222222222222222222222222222"
 
 fn ref(index: Int) -> OutputReference {
   OutputReference {
@@ -130,8 +140,51 @@ fn delivery(key: ByteArray, name: ByteArray) -> Output {
   }
 }
 
-/// A correct purchase: one listing spent, the live flow referenced, valid well
-/// before recovery. The seller gets price - fee plus the listing's 2 ada and
+/// A Settings UTxO holding `policy`'s settings NFT, with `current` applied and
+/// `next` pending.
+fn settings_input_of(
+  policy: ByteArray,
+  current: Data,
+  next: Option<Data>,
+) -> Input {
+  Input {
+    output_reference: ref(9),
+    output: Output {
+      address: from_script(policy),
+      value: from_lovelace(2_000_000) |> add(policy, settings_token_name, 1),
+      datum: InlineDatum(
+        SettingsDatum {
+          current,
+          next,
+          next_apply: when next is {
+            Some(_) -> Some(5000)
+            None -> None
+          },
+        },
+      ),
+      reference_script: None,
+    },
+  }
+}
+
+fn pause(paused: Bool) -> Data {
+  let settings: Data = ProtocolSettings { pause_protocol: paused }
+  settings
+}
+
+/// The deployment's Settings UTxO with `paused` applied and nothing pending.
+fn settings_input(paused: Bool) -> Input {
+  settings_input_of(settings_policy, pause(paused), None)
+}
+
+/// The purchase with `settings` in place of the deployment's Settings UTxO.
+fn with_settings(tx: Transaction, settings: List<Input>) -> Transaction {
+  expect [backing, ..] = tx.reference_inputs
+  Transaction { ..tx, reference_inputs: [backing, ..settings] }
+}
+
+/// A correct purchase: one listing spent, the live flow referenced, purchases
+/// open in Settings, valid well before recovery. The seller gets price - fee plus the listing's 2 ada and
 /// the buyer (`stranger`) signs and receives the right.
 fn purchase_tx() -> Transaction {
   Transaction {
@@ -142,6 +195,7 @@ fn purchase_tx() -> Transaction {
         output_reference: ref(7),
         output: flow_output(flow_datum(right_name), 60_000_000),
       },
+      settings_input(False),
     ],
     outputs: [
       payment(seller, 48_500_000),
@@ -156,7 +210,10 @@ fn purchase_tx() -> Transaction {
 fn with_backing(tx: Transaction, backing: Output) -> Transaction {
   Transaction {
     ..tx,
-    reference_inputs: [Input { output_reference: ref(7), output: backing }],
+    reference_inputs: [
+      Input { output_reference: ref(7), output: backing },
+      settings_input(False),
+    ],
   }
 }
 
@@ -173,6 +230,8 @@ fn run_purchase_of(listed: Listing, tx: Transaction) -> Bool {
     treasury,
     fee,
     claim_window,
+    settings_policy,
+    settings_token_name,
     tx,
   )
 }
@@ -312,7 +371,9 @@ test purchase_ok() {
 }
 
 test purchase_without_backing() fail {
-  run_purchase(Transaction { ..purchase_tx(), reference_inputs: [] })
+  run_purchase(
+    Transaction { ..purchase_tx(), reference_inputs: [settings_input(False)] },
+  )
 }
 
 // The seller fabricates a flow paying to their own key, to claim after selling.
@@ -541,5 +602,66 @@ test cancel_by_someone_else() fail {
   valid_cancel(
     listing(),
     Transaction { ..placeholder, extra_signatories: [stranger] },
+  )
+}
+
+// --------------------------------- PAUSE -------------------------------------
+
+test purchase_while_paused() fail {
+  run_purchase(purchase_tx() |> with_settings([settings_input(True)]))
+}
+
+test purchase_without_settings() fail {
+  run_purchase(purchase_tx() |> with_settings([]))
+}
+
+test purchase_with_another_settings_instance() fail {
+  run_purchase(
+    purchase_tx()
+      |> with_settings([settings_input_of(other_settings_policy, pause(False), None)]),
+  )
+}
+
+test purchase_with_malformed_settings() fail {
+  run_purchase(
+    purchase_tx() |> with_settings([settings_input_of(settings_policy, 0, None)]),
+  )
+}
+
+test purchase_while_a_pause_is_only_proposed() {
+  run_purchase(
+    purchase_tx()
+      |> with_settings(
+          [settings_input_of(settings_policy, pause(False), Some(pause(True)))],
+        ),
+  )
+}
+
+test purchase_while_an_unpause_is_only_proposed() fail {
+  run_purchase(
+    purchase_tx()
+      |> with_settings(
+          [settings_input_of(settings_policy, pause(True), Some(pause(False)))],
+        ),
+  )
+}
+
+test cancel_by_seller_while_paused() {
+  valid_cancel(
+    listing(),
+    Transaction {
+      ..placeholder,
+      reference_inputs: [settings_input(True)],
+      extra_signatories: [seller],
+    },
+  )
+}
+
+test claim_with_the_right_while_paused() {
+  run_claim(
+    Transaction {
+      ..claim_tx(wallet_input(1, seller, Some(right_name))),
+      reference_inputs: [settings_input(True)],
+    },
   )
 }

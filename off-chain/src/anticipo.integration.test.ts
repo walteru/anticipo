@@ -19,16 +19,24 @@ import {
 } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
-import { Anticipo, type AnticipoParams, type Flow, PURCHASE_TTL_MS } from "./anticipo.js";
+import {
+  Anticipo,
+  type AnticipoParams,
+  type Flow,
+  PURCHASE_TTL_MS,
+} from "./anticipo.js";
 import { hasBundledBlueprint } from "./contract.js";
 import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
-import { chainTime } from "./settings.js";
+import { chainTime, launchSettings, ProtocolSettings } from "./settings.js";
 
 // End-to-end test of Anticipo against a real local devnet (Yaci DevKit): an
 // issuer funds a flow for Beto, Beto collects part of it and sells the claim
 // right to Carla, and Carla collects the rest. Along the way it tries the
-// attacks the design has to stop. Gated like ./contract.integration.test.ts:
-// it runs only when a devnet is up (INDEXER_URL) and the blueprint is bundled.
+// attacks the design has to stop. An operator pauses purchases through the
+// contracts-library Settings instance the sale script reads: the purchase is
+// refused while paused and the same one goes through once unpaused; paused
+// again, the holder can still collect and withdraw a listing. It runs only when
+// a devnet is up (INDEXER_URL) and the blueprint is bundled.
 
 for (const path of ["../.env", ".env.local", ".env"]) {
   if (existsSync(path)) loadDotenv({ path, override: false });
@@ -38,6 +46,19 @@ const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
 const canRun = indexerUrl !== "" && hasBundledBlueprint();
 
+// Under CARDANO_INIT_REQUIRE_DEVNET a live devnet must not end in a silent
+// skip: a missing blueprint fails instead.
+const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
+if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
+  describe("Anticipo on a Yaci devnet", () => {
+    it("must run under CARDANO_INIT_REQUIRE_DEVNET (devnet is live)", () => {
+      throw new Error(
+        "Devnet is live but no bundled blueprint — build the on-chain component first.",
+      );
+    });
+  });
+}
+
 const ADA = 1_000_000n;
 const FLOW_TOTAL = 100n * ADA;
 const PRICE = 48n * ADA;
@@ -45,6 +66,8 @@ const FEE = 1_500_000n;
 const FLOW_DURATION_MS = 180_000;
 const RECOVERY_DELAY_MS = 600_000;
 const CLAIM_WINDOW_MS = 120_000;
+/** Validity of a Settings proposal: Yaci makes a block every second. */
+const PROPOSE_TTL_MS = 20_000;
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -136,15 +159,53 @@ type Party = { wallet: MeshWallet; address: string; anticipo: Anticipo };
       claimWindowMs: CLAIM_WINDOW_MS,
     };
 
-    let network!: NetworkInput;
+    const network: NetworkInput = await resolveNetwork(
+      { network: "preview", networkId: 0, provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: [] },
+      provider,
+    );
+
+    // --- The operator launches Settings, with purchases open ----------------
+    const operator = await newWallet();
+    await fund(operator.address);
+    const launch = await launchSettings({ provider, wallet: operator.wallet, network, applyDelay: 0 });
+    await launch.built.sign();
+    await launch.built.submit();
+    await waitForTx(provider, launch.built.txHash, operator.address);
+    const settings = new ProtocolSettings({
+      provider,
+      wallet: operator.wallet,
+      network,
+      deployment: launch.deployment,
+    });
+    expect(await settings.read()).toEqual({ paused: false, pending: null });
+
+    /** Propose `paused`, wait out the proposal, apply it, and check it is current. */
+    const setPaused = async (paused: boolean): Promise<void> => {
+      const proposal = await settings.proposePaused(paused, undefined, PROPOSE_TTL_MS);
+      await proposal.built.sign();
+      await proposal.built.submit();
+      await waitForTx(provider, proposal.built.txHash, operator.address);
+      // Proposed is not applied: purchases keep following the current value.
+      expect((await settings.read()).paused).toBe(!paused);
+      await waitUntil(provider, proposal.applyAfter);
+      const applied = await settings.apply();
+      await applied.sign();
+      await applied.submit();
+      await waitForTx(provider, applied.txHash, operator.address);
+      expect(await settings.read()).toEqual({ paused, pending: null });
+    };
+
     const newParty = async (): Promise<Party> => {
       const { wallet, address } = await newWallet();
       await fund(address);
-      network ??= await resolveNetwork(
-        { network: "preview", networkId: 0, provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: [] },
+      const anticipo = new Anticipo({
         provider,
-      );
-      const anticipo = new Anticipo({ provider, network, networkId: 0, wallet, params });
+        network,
+        networkId: 0,
+        wallet,
+        params,
+        settings: settings.ref,
+      });
       return { wallet, address, anticipo };
     };
 
@@ -293,6 +354,7 @@ type Party = { wallet: MeshWallet; address: string; anticipo: Anticipo };
         carla.anticipo.buyPartsFor(
           listed,
           afterPartial.utxo,
+          await carla.anticipo.findSettings(),
           now + PURCHASE_TTL_MS,
           carla.address,
         ),
@@ -320,13 +382,26 @@ type Party = { wallet: MeshWallet; address: string; anticipo: Anticipo };
       const parts = carla.anticipo.buyPartsFor(
         listed,
         afterPartial.utxo,
+        await carla.anticipo.findSettings(),
         (await chainTime(provider)) + PURCHASE_TTL_MS,
         beto.address,
       );
       return carla.anticipo.buildParts(parts.filter((_, i) => i !== parts.length - 2));
     });
 
-    // --- Carla buys ---------------------------------------------------------
+    // --- The operator pauses purchases --------------------------------------
+    await setPaused(true);
+
+    // --- Attack: buy while paused ------------------------------------------
+    // The same purchase goes through once unpaused, so the pause is what
+    // refuses it here.
+    await expectRejected("sale", async () =>
+      carla.anticipo.buy(listed, afterPartial.utxo, await chainTime(provider)),
+    );
+    expect(await carla.anticipo.findListing(rightName)).toBeDefined();
+
+    // --- The operator unpauses, and Carla buys that listing ----------------
+    await setPaused(false);
     const betoBefore = await balanceOf(beto.address);
     const listingDeposit = BigInt(
       listed.utxo.output.amount.find((a) => a.unit === "lovelace")!.quantity,
@@ -352,12 +427,39 @@ type Party = { wallet: MeshWallet; address: string; anticipo: Anticipo };
       beto.anticipo.buy(listed, afterPartial.utxo, await chainTime(provider)),
     );
 
+    // --- Beto lost the right: he can no longer collect ---------------------
+    const betoUtxo = (await beto.anticipo.readWallet()).utxos[0]!;
+    await expectRejected("claimRight", async () =>
+      beto.anticipo.buildParts(
+        beto.anticipo.claimPartsFor(afterPartial, betoUtxo, await chainTime(provider)),
+      ),
+    );
+
+    // --- Paused again, the holder can still collect and withdraw a listing -
+    await setPaused(true);
+    const pausedClaimTx = await send(
+      carla,
+      await carla.anticipo.claim(afterPartial, await chainTime(provider)),
+    );
+    const afterPausedClaim = await theFlow(carla, rightName, pausedClaimTx);
+    expect(afterPausedClaim.balance).toBeLessThan(afterPartial.balance);
+    await send(carla, await carla.anticipo.list(afterPausedClaim, PRICE));
+    const carlaListing = (await poll(
+      () => carla.anticipo.findListing(rightName),
+      (l) => l !== undefined,
+    ))!;
+    await send(carla, await carla.anticipo.cancelListing(carlaListing));
+    await poll(() => holds(carla.address, rightUnit), (held) => held);
+
     // --- Carla collects the rest once the flow has fully released ----------
+    // Settings is still paused: collecting never reads it.
     await waitUntil(provider, endTime);
     const carlaBefore = await balanceOf(carla.address);
-    await send(carla, await carla.anticipo.claim(afterPartial, await chainTime(provider)));
+    await send(carla, await carla.anticipo.claim(afterPausedClaim, await chainTime(provider)));
     const remaining = await carla.anticipo.findFlows(rightName);
-    expect(remaining.some((f) => f.utxo.input.txHash === partialClaimTx)).toBe(false);
-    expect(await balanceOf(carla.address)).toBeGreaterThan(carlaBefore + afterPartial.balance - ADA);
+    expect(remaining.some((f) => f.utxo.input.txHash === pausedClaimTx)).toBe(false);
+    expect(await balanceOf(carla.address)).toBeGreaterThan(
+      carlaBefore + afterPausedClaim.balance - ADA,
+    );
   }, 900_000);
 });

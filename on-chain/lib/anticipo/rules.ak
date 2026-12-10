@@ -17,6 +17,7 @@ use cardano/transaction.{
   InlineDatum, Input, Output, OutputReference, Transaction,
 }
 use contracts_library/vesting/types.{VestingDatum} as vesting_types
+use protocol_settings
 
 /// The claim right a vesting datum pays to, or `None` unless the datum has the
 /// exact shape of an Anticipo flow: the claim-right script as beneficiary, an
@@ -134,12 +135,27 @@ fn delivers(
   )
 }
 
+/// Are purchases open? Reads the deployment's contracts-library Settings UTxO,
+/// which the transaction must carry as a reference input, and fails without
+/// it. Only its applied (`current`) value counts: a pending proposal changes
+/// nothing until it is applied.
+pub fn purchases_open(
+  tx: Transaction,
+  settings_policy: PolicyId,
+  settings_token_name: AssetName,
+) -> Bool {
+  !protocol_settings.read(tx, settings_policy, settings_token_name).pause_protocol
+}
+
 /// Full validation of a purchase.
 ///
 /// The guarantee is checked here, not at issuance: creating a vesting output
 /// runs no script, so anyone can fabricate one. The buyer is safe because the
 /// transaction must reference a real flow matching the listing, and because
 /// nobody can claim from it while the right sits in the listing.
+///
+/// The pause only stops purchases: claiming and cancelling a listing never
+/// read Settings, so the operator cannot freeze anyone's funds.
 pub fn valid_purchase(
   listing: Listing,
   own_ref: OutputReference,
@@ -148,11 +164,14 @@ pub fn valid_purchase(
   treasury: VerificationKeyHash,
   fee: Int,
   claim_window: Int,
+  settings_policy: PolicyId,
+  settings_token_name: AssetName,
   tx: Transaction,
 ) -> Bool {
   expect Some(own_input) = transaction.find_input(tx.inputs, own_ref)
   let own_credential = own_input.output.address.payment_credential
   and {
+    purchases_open(tx, settings_policy, settings_token_name),
     // One listing per transaction, so a payment cannot satisfy two of them.
     list.count(
       tx.inputs,

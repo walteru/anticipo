@@ -1,7 +1,7 @@
 {
   "name": "anticipo-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for anticipo — importable as a library",
+  "description": "Off-chain Anticipo + contracts-library Settings bindings for anticipo — importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
