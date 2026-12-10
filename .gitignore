@@ -23,3 +23,12 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Generated Plutus blueprints
+/on-chain/plutus.json
+/blueprint/plutus.json
+
+# Local Yaci DevKit logs and history
+/devnet/.yaci-devnet.log
+/devnet/logs/
+/devnet/yaci-cli.history
