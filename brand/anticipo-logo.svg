@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Ticket silhouette: 560x640 centered at (512,512), notches at y=608 -->
+    <clipPath id="ticket-clip">
+      <path d="
+        M 292 192
+        H 732
+        A 60 60 0 0 1 792 252
+        V 550
+        A 58 58 0 0 0 792 666
+        V 772
+        A 60 60 0 0 1 732 832
+        H 292
+        A 60 60 0 0 1 232 772
+        V 666
+        A 58 58 0 0 0 232 550
+        V 252
+        A 60 60 0 0 1 292 192
+        Z
+      "/>
+    </clipPath>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1024" height="1024" fill="#134E4A"/>
+
+  <!-- Symbol -->
+  <g id="anticipo-symbol">
+    <!-- Two-tone paper ticket clipped to notched silhouette -->
+    <g clip-path="url(#ticket-clip)">
+      <!-- Upper ticket body: warm cream -->
+      <rect x="232" y="192" width="560" height="416" fill="#F4F1EA"/>
+      <!-- Lower tear-off stub (advance payment): warm amber -->
+      <rect x="232" y="608" width="560" height="224" fill="#FBBF24"/>
+    </g>
+
+    <!-- Dashed tear line connecting the two round notches -->
+    <g fill="#134E4A">
+      <rect x="330" y="595" width="62" height="26" rx="13"/>
+      <rect x="430" y="595" width="62" height="26" rx="13"/>
+      <rect x="532" y="595" width="62" height="26" rx="13"/>
+      <rect x="632" y="595" width="62" height="26" rx="13"/>
+    </g>
+
+    <!-- Bold geometric A / upward chevron mark in upper ticket -->
+    <path
+      d="M 372 520 L 512 284 L 652 520"
+      fill="none"
+      stroke="#134E4A"
+      stroke-width="68"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <!-- Warm amber crossbar completing the 'A' and echoing the bottom stub -->
+    <rect x="448" y="460" width="128" height="46" rx="23" fill="#FBBF24"/>
+  </g>
+</svg>
