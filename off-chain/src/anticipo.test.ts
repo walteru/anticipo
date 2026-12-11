@@ -1,6 +1,8 @@
+import { minCoin, pubKeyAddress, serializeAddressObj, toUtxo, type UTxO } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { Anticipo, type AnticipoParams } from "./anticipo.js";
+import { Anticipo, type AnticipoParams, type Flow, FLOW_MIN_LOVELACE, MIN_PROCEEDS_LOVELACE } from "./anticipo.js";
+import { measureOutputs, outputsOf } from "./min-ada.js";
 import { hasBundledBlueprint, type SettingsRef } from "./contract.js";
 import { settingsRefFor } from "./settings.js";
 
@@ -50,5 +52,73 @@ function offline(settings: SettingsRef): Anticipo {
   it("keeps the claim right independent of Settings", () => {
     // Claims never read Settings, so a new Settings instance must not move flows.
     expect(offline(settingsRef(1)).rightPolicy).toBe(offline(settingsRef(0)).rightPolicy);
+  });
+
+  it("leaves a valid flow output when almost everything is released", () => {
+    const anticipo = offline(settingsRef(0));
+    const rightName = "cd".repeat(32);
+    const utxo: UTxO = {
+      input: { txHash: "ab".repeat(32), outputIndex: 0 },
+      output: {
+        address: anticipo.vestingAddress,
+        amount: [{ unit: "lovelace", quantity: "4000000" }],
+      },
+    };
+    const flow: Flow = {
+      utxo,
+      rightName,
+      balance: 4_000_000n,
+      datum: {
+        beneficiary: { kind: "script", hash: anticipo.rightPolicy },
+        locker: { kind: "key", hash: PARAMS.treasuryKeyHash },
+        vesting: [
+          { policyId: "", assetName: "", total: 4_000_000n },
+          { policyId: anticipo.rightPolicy, assetName: rightName, total: 0n },
+        ],
+        startTime: 1_797_000_000_000,
+        endTime: 1_797_000_100_000,
+        recoveryTime: 1_797_000_200_000,
+      },
+    };
+    // 90 % released: the schedule only needs 0.4 ada to stay.
+    const parts = anticipo.claimPartsFor(flow, toUtxo({
+      input: { txHash: "ef".repeat(32), outputIndex: 0 },
+      output: {
+        address: serializeAddressObj(pubKeyAddress(PARAMS.treasuryKeyHash), 0),
+        amount: [
+          { unit: "lovelace", quantity: "2000000" },
+          { unit: anticipo.rightUnit(rightName), quantity: "1" },
+        ],
+      },
+    }), 1_797_000_090_000);
+    const [remainder] = outputsOf(parts);
+    expect(remainder).toBeDefined();
+    expect(BigInt(remainder!.output.amount.coin ?? 0)).toBeGreaterThanOrEqual(
+      minCoin(remainder!, { coinsPerUtxoSize: 4310 }),
+    );
+  });
+
+  it("puts enough ada in every output", () => {
+    // 4310 lovelace per byte on preview, preprod and mainnet.
+    for (const { output, minimum, amount } of measureOutputs(4310, PARAMS.feeLovelace)) {
+      expect(amount, output).toBeGreaterThanOrEqual(minimum);
+    }
+  });
+
+  it("refuses a price that leaves the seller too little and a flow below the minimum", async () => {
+    const anticipo = offline(settingsRef(0));
+    const lowest = PARAMS.feeLovelace + MIN_PROCEEDS_LOVELACE;
+    await expect(anticipo.list({} as Flow, lowest - 1n)).rejects.toThrow(/at least 2500000/);
+    // The lowest price passes the check and fails later, for lack of a wallet.
+    await expect(anticipo.list({} as Flow, lowest)).rejects.not.toThrow(/at least/);
+    await expect(
+      anticipo.createFlow({
+        holderAddress: "",
+        lovelace: FLOW_MIN_LOVELACE - 1n,
+        startTime: 0,
+        endTime: 1,
+        recoveryTime: 2,
+      }),
+    ).rejects.toThrow(/at least 2000000 lovelace/);
   });
 });

@@ -36,6 +36,10 @@ dev: _install
 settings-init delay="0": _install
     npx tsx src/cli.ts settings-init {{delay}}
 
+# Least ada per output on the configured network, against what Anticipo sends.
+min-ada: _install
+    @npx tsx src/cli.ts min-ada
+
 # Pause purchases: propose pause_protocol = true, then apply it.
 pause: _install
     npx tsx src/cli.ts pause

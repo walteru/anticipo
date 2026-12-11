@@ -10,6 +10,7 @@ import {
   mint,
   type NetworkInput,
   output,
+  type OutputPart,
   type PartEntry,
   type PayerSnapshot,
   type PlutusScript,
@@ -57,11 +58,23 @@ import {
 
 const LANGUAGE_VERSION = "V3" as const;
 
+// Every output must hold a minimum of ada that grows with its size. These
+// deposits leave a margin over the minimum `just min-ada` measures.
+
 /** Ada sent along with a claim-right NFT so its output can exist. */
-const RIGHT_OUTPUT_LOVELACE = 2_000_000n;
+export const RIGHT_OUTPUT_LOVELACE = 2_000_000n;
 
 /** Ada that carries the right in a listing; `buy` returns it to the seller. */
-const LISTING_DEPOSIT_LOVELACE = 2_500_000n;
+export const LISTING_DEPOSIT_LOVELACE = 2_500_000n;
+
+/**
+ * Least ada a flow output holds. The library's default (1.5 ada) is below the
+ * ledger's minimum for Anticipo's datum, which would block late partial claims.
+ */
+export const FLOW_MIN_LOVELACE = 2_000_000n;
+
+/** Least a sale leaves the seller after the fee; enough for an output of its own. */
+export const MIN_PROCEEDS_LOVELACE = 1_000_000n;
 
 /** How long a purchase stays valid. It needs an upper bound on-chain. */
 export const PURCHASE_TTL_MS = 120_000;
@@ -232,6 +245,34 @@ export class Anticipo {
     return this.rightPolicy + rightName;
   }
 
+  rightPart(address: string, rightName: string): OutputPart {
+    return output({
+      address,
+      value: { lovelace: RIGHT_OUTPUT_LOVELACE, [this.rightUnit(rightName)]: 1n },
+      label: "right",
+    });
+  }
+
+  flowParts(datum: VestingDatum): PartEntry[] {
+    return lockParts({
+      datum,
+      networkId: this.networkId,
+      minUtxoLovelace: FLOW_MIN_LOVELACE,
+    });
+  }
+
+  listingPart(listing: Listing): OutputPart {
+    return output({
+      address: this.saleAddress,
+      value: {
+        lovelace: LISTING_DEPOSIT_LOVELACE,
+        [this.rightUnit(listing.rightName)]: 1n,
+      },
+      datum: { type: "inline", data: listingToData(listing) },
+      label: "listing",
+    });
+  }
+
   /**
    * Register the claim-right script's stake credential. Needed once per
    * network before the first claim: withdraw-0 only runs for a registered
@@ -254,6 +295,9 @@ export class Anticipo {
     endTime: number;
     recoveryTime: number;
   }): Promise<{ built: BuiltTx; rightName: string }> => {
+    if (terms.lovelace < FLOW_MIN_LOVELACE) {
+      throw new Error(`A flow must lock at least ${FLOW_MIN_LOVELACE} lovelace.`);
+    }
     const { utxos, changeAddress } = await this.builder.readPayer(this.wallet);
     const seed = utxos[0];
     if (seed === undefined) throw new Error("No UTxOs found in wallet");
@@ -282,12 +326,8 @@ export class Anticipo {
           redeemer: { data: mConStr0([mConStr0([seed.txHash, seed.outputIndex])]) },
           assets: { [rightName]: 1n },
         }),
-        lockParts({ datum, networkId: this.networkId }),
-        output({
-          address: terms.holderAddress,
-          value: { lovelace: RIGHT_OUTPUT_LOVELACE, [this.rightUnit(rightName)]: 1n },
-          label: "right",
-        }),
+        this.flowParts(datum),
+        this.rightPart(terms.holderAddress, rightName),
       ],
       { payer: this.wallet },
     );
@@ -348,6 +388,7 @@ export class Anticipo {
         vestingUtxo: flow.utxo,
         datum: flow.datum,
         validFrom,
+        minUtxoLovelace: FLOW_MIN_LOVELACE,
         authorizer: { scriptCbor: this.rightScript.code },
       }),
       // The authorizer wants the right in a spent input; it returns as change.
@@ -368,6 +409,10 @@ export class Anticipo {
    * the flow's current balance and dates; a purchase checks them on-chain.
    */
   list = async (flow: Flow, price: bigint): Promise<BuiltTx> => {
+    const minPrice = this.params.feeLovelace + MIN_PROCEEDS_LOVELACE;
+    if (price < minPrice) {
+      throw new Error(`The price must be at least ${minPrice} lovelace.`);
+    }
     const { changeAddress } = await this.builder.readPayer(this.wallet);
     const listing: Listing = {
       sellerAddress: changeAddress,
@@ -377,20 +422,7 @@ export class Anticipo {
       endTime: flow.datum.endTime,
       recoveryTime: flow.datum.recoveryTime,
     };
-    return this.builder.build(
-      [
-        output({
-          address: this.saleAddress,
-          value: {
-            lovelace: LISTING_DEPOSIT_LOVELACE,
-            [this.rightUnit(flow.rightName)]: 1n,
-          },
-          datum: { type: "inline", data: listingToData(listing) },
-          label: "listing",
-        }),
-      ],
-      { payer: this.wallet },
-    );
+    return this.builder.build([this.listingPart(listing)], { payer: this.wallet });
   };
 
   /** The listing UTxO of `rightName`, if it is for sale. */
@@ -450,11 +482,7 @@ export class Anticipo {
         value: { lovelace: this.params.feeLovelace },
         label: "treasury",
       }),
-      output({
-        address: buyerAddress,
-        value: { lovelace: RIGHT_OUTPUT_LOVELACE, [this.rightUnit(listing.rightName)]: 1n },
-        label: "right",
-      }),
+      this.rightPart(buyerAddress, listing.rightName),
       guard.pubKey({ address: buyerAddress }),
       validity({ until: validUntil }),
     ];

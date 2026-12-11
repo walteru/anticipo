@@ -23,9 +23,11 @@ import {
   Anticipo,
   type AnticipoParams,
   type Flow,
+  FLOW_MIN_LOVELACE,
   PURCHASE_TTL_MS,
 } from "./anticipo.js";
 import { hasBundledBlueprint } from "./contract.js";
+import { measureOutputs } from "./min-ada.js";
 import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
 import { chainTime, launchSettings, ProtocolSettings } from "./settings.js";
 
@@ -163,6 +165,13 @@ type Party = { wallet: MeshWallet; address: string; anticipo: Anticipo };
       { network: "preview", networkId: 0, provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: [] },
       provider,
     );
+
+    // --- Every output Anticipo creates holds the ada this ledger asks for ---
+    const { coinsPerUtxoSize } = await provider.fetchProtocolParameters();
+    for (const { output: name, minimum, amount } of measureOutputs(coinsPerUtxoSize, FEE)) {
+      console.log(`min-ada on Yaci (${coinsPerUtxoSize}/byte): ${name} ${minimum} <= ${amount}`);
+      expect(amount, name).toBeGreaterThanOrEqual(minimum);
+    }
 
     // --- The operator launches Settings, with purchases open ----------------
     const operator = await newWallet();
@@ -461,5 +470,25 @@ type Party = { wallet: MeshWallet; address: string; anticipo: Anticipo };
     expect(await balanceOf(carla.address)).toBeGreaterThan(
       carlaBefore + afterPausedClaim.balance - ADA,
     );
+
+    // --- A claim that leaves less than the ledger's minimum to release -----
+    // 75 % of 4 ada is out, so the schedule only holds 1 ada: the claim has to
+    // leave more than that for the flow's output to exist.
+    const now = await chainTime(provider);
+    const small = await issuer.anticipo.createFlow({
+      holderAddress: carla.address,
+      lovelace: 4n * ADA,
+      startTime: now - 900_000,
+      endTime: now + 300_000,
+      recoveryTime: now + 900_000,
+    });
+    const smallTx = await send(issuer, small.built);
+    await poll(() => holds(carla.address, carla.anticipo.rightUnit(small.rightName)), (held) => held);
+    const smallFlow = await theFlow(carla, small.rightName, smallTx);
+    const smallClaimTx = await send(
+      carla,
+      await carla.anticipo.claim(smallFlow, await chainTime(provider)),
+    );
+    expect((await theFlow(carla, small.rightName, smallClaimTx)).balance).toBe(FLOW_MIN_LOVELACE);
   }, 900_000);
 });

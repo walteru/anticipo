@@ -1,6 +1,7 @@
 import { bundledBlueprint, hasBundledBlueprint } from "./contract.js";
 import {
   createSettingsFromEnv,
+  createProvider,
   createWalletFromEnv,
   DEPLOYMENT_FILE,
   type ChainEnv,
@@ -12,6 +13,7 @@ import {
   waitForTx,
   waitUntil,
 } from "./node.js";
+import { measureOutputs } from "./min-ada.js";
 import { launchSettings } from "./settings.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings commands
@@ -22,6 +24,7 @@ import { launchSettings } from "./settings.js";
 //
 //   npm start                                 # status: blueprint + env + settings
 //   npx tsx src/cli.ts settings-init [delayMs] # launch the Settings instance
+//   npx tsx src/cli.ts min-ada                 # least ada per output (read-only)
 //   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
 
 async function printStatus(): Promise<void> {
@@ -160,6 +163,25 @@ async function setPaused(paused: boolean): Promise<void> {
   console.log(`  tx: ${applyTx}`);
 }
 
+/** Flat fee per sale, in lovelace. */
+const FEE_LOVELACE = 1_500_000n;
+
+/** Print each output's minimum on the connected network. Sends nothing. */
+async function printMinAda(): Promise<void> {
+  const env = requireEnv();
+  const { coinsPerUtxoSize, epoch } = await createProvider(env.provider).fetchProtocolParameters();
+  const source = env.provider.kind === "yaci" ? "local devnet" : `${env.network} (Demeter)`;
+  console.log(`${source}: ${coinsPerUtxoSize} lovelace per byte, epoch ${epoch} (${new Date().toISOString()})`);
+  console.table(
+    measureOutputs(coinsPerUtxoSize, FEE_LOVELACE).map(({ output, minimum, amount }) => ({
+      output,
+      minimum: Number(minimum),
+      amount: Number(amount),
+      margin: Number(amount - minimum),
+    })),
+  );
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
 
@@ -176,6 +198,9 @@ async function main(): Promise<void> {
       await settingsInit(delay);
       break;
     }
+    case "min-ada":
+      await printMinAda();
+      break;
     case "pause":
       await setPaused(true);
       break;
@@ -185,7 +210,7 @@ async function main(): Promise<void> {
     default:
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause",
+          "Use: status | settings-init | min-ada | pause | unpause",
       );
   }
 }

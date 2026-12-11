@@ -117,6 +117,25 @@ from `end_time` until `recovery_time`, a span of at least `claim_window`, its
 holder can collect at least `min_balance`. What can be collected before
 `end_time` follows the schedule and is not part of the guarantee.
 
+## Deposits
+
+Every output must hold a minimum of ada that grows with its size. Measured at
+4310 lovelace per byte (`just -f off-chain/Justfile min-ada`):
+
+| Output | Minimum | Anticipo sends |
+|---|---|---|
+| Flow | 1.67 to 1.69 ada | at least 2 ada |
+| Listing | 1.84 ada | 2.5 ada |
+| Claim right | 1.26 ada | 2 ada |
+| Seller | 0.97 ada | price - fee + listing deposit |
+| Treasury | 0.85 ada | the 1.5 ada fee |
+
+A flow locks at least 2 ada, and a partial claim leaves at least 2 ada in it, so
+the last of a flow is collected after `end_time`. The seller gets the listing
+deposit back on a sale. The off-chain code lists at no less than the fee plus
+1 ada, so the proceeds alone can make an output; on-chain, rule 3 only asks
+for a price above the fee.
+
 ## Transactions
 
 | Transaction | Signed by | Scripts that run |
