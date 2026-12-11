@@ -36,8 +36,11 @@ export type AnticipoState = {
   connect: (id: string) => Promise<void>;
   disconnect: () => void;
   refresh: () => Promise<void>;
-  /** Build, sign, submit and wait for one transaction. Resolves to whether it may have been sent. */
-  send: (label: string, build: Build) => Promise<boolean>;
+  /**
+   * Build, sign, submit and wait for one transaction. Resolves to whether it may have been
+   * sent; `onConfirmed` runs only once the chain shows it.
+   */
+  send: (label: string, build: Build, onConfirmed?: () => void) => Promise<boolean>;
   dismiss: () => void;
 };
 
@@ -106,7 +109,7 @@ export function useAnticipo(): AnticipoState {
     setWarning(undefined);
   };
 
-  const send = async (label: string, build: Build): Promise<boolean> => {
+  const send = async (label: string, build: Build, onConfirmed?: () => void): Promise<boolean> => {
     if (sending.current || api === undefined || wallet === undefined) return false;
     sending.current = true;
     setBusy(true);
@@ -133,7 +136,9 @@ export function useAnticipo(): AnticipoState {
       }
       txHash = built.txHash;
       show("confirming");
-      show((await waitForConfirmation(txHash)) ? "done" : "slow");
+      const confirmed = await waitForConfirmation(txHash);
+      show(confirmed ? "done" : "slow");
+      if (confirmed) onConfirmed?.();
       setTimeout(() => void refresh(), CATCH_UP_MS);
       return true;
     } catch (error) {

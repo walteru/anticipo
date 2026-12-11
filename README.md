@@ -60,6 +60,13 @@ It builds what it needs and serves the app at <http://localhost:5173>, against o
 
 To use it, set a CIP-30 wallet such as [Lace](https://www.lace.io) to Preprod, with some test ada and collateral. You can fund a payment to your own address, collect part of it and sell the right; a second wallet can buy it.
 
+Known limits of the app:
+
+- A wallet can take a few minutes to show what a transaction changed. Acting before it catches up may fail with "Something this transaction needed was just spent": wait until the wallet shows the earlier change, then try again. After a confirmed purchase, the page says it is waiting for the wallet until the claim right shows up, for up to ten minutes, or until you switch accounts or disconnect.
+- If the page cannot confirm a transaction, it says so and links to it. Check that transaction before trying again, or you could pay twice.
+- Reloading the page disconnects the wallet and forgets a transaction it was confirming. Avoid it while one is confirming; if it happens, check that transaction in the wallet or an explorer before starting another.
+- In Lace, the account the page uses is the one you choose when you connect. To switch accounts, disconnect, remove the site from Lace's authorized dApps if it reconnects the same one, and connect again.
+
 `just -f frontend/Justfile e2e` runs that whole journey in Chrome on a local devnet that is already running (`just -f devnet/Justfile dev`). While that devnet is running, `just frontend` uses it instead of Preprod.
 
 ## contracts-library (beta)
@@ -100,6 +107,16 @@ A complete run, from the deployment to the buyer's last claim:
 | The seller lists the right for 15 ada | [`2d3c7d7f8c374ff8…`](https://preprod.cardanoscan.io/transaction/2d3c7d7f8c374ff894b8d67a0d0b2f53abd50d9972bb35b8b2e95ef88cdf65f8) |
 | The buyer buys it: 13.5 ada and the 2.5 ada deposit to the seller, 1.5 ada to the treasury | [`484026f4aa13f159…`](https://preprod.cardanoscan.io/transaction/484026f4aa13f1599c79c82c42767b20fc7200408837543d2650b946cb81db73) |
 | The buyer claims the rest | [`556054074c23d7fb…`](https://preprod.cardanoscan.io/transaction/556054074c23d7fb86bd593f80298778e7e92092b26a2eb7e38fb82b4fd60144) |
+
+The same journey from the app, with two Lace accounts, on 2026-12-11. One account funds a 20 ada payment to itself, unlocking over 20 minutes; the other buys the right:
+
+| Step | Transaction |
+|---|---|
+| The first account funds a 20 ada payment to itself and receives the claim right | [`7194d5fccab69a09…`](https://preprod.cardanoscan.io/transaction/7194d5fccab69a091b34b818f587dd46d6b4667973c2387dae26b4946634e7c7) |
+| It collects 10.95 ada | [`c701aa7a81244e11…`](https://preprod.cardanoscan.io/transaction/c701aa7a81244e11475618bf1f9c27ad0ea61ff84385e5e127684b24b3c27687) |
+| It lists the right for 15 ada | [`bd58fbc7dcaa3705…`](https://preprod.cardanoscan.io/transaction/bd58fbc7dcaa37059b84f91b0c8b5c08e7ea1aa49def484f2bdd678ce735e753) |
+| The second account buys it: 13.5 ada and the 2.5 ada deposit to the seller, 1.5 ada to the treasury | [`1571e9799d210525…`](https://preprod.cardanoscan.io/transaction/1571e9799d21052580434de2402362331f0d46d4f204be3d14ad30bf11af3209) |
+| It collects the remaining 9.05 ada | [`1db597b9f7bde227…`](https://preprod.cardanoscan.io/transaction/1db597b9f7bde227237b3fc84e6b57b02036ec60c142e93cb2ea67cb3be5f6cc) |
 
 ## Deploying and running it
 

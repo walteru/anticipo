@@ -2,6 +2,7 @@ import { checkListing, claimableAt, type Flow, type ListedRight } from "anticipo
 import { useEffect, useState } from "react";
 
 import { ActivityBar } from "./ActivityBar.js";
+import { type AwaitedRight, stillAwaited } from "./awaited.js";
 import { config, type Market } from "./chain.js";
 import { FundForm } from "./FundForm.js";
 import { formatAda, formatAdaShort, shorten } from "./format.js";
@@ -29,6 +30,7 @@ export default function App() {
   const state = useAnticipo();
   const { market, wallet, problem, warning, busy, send } = state;
   const now = useNow(market);
+  const [bought, setBought] = useState<AwaitedRight>();
 
   const isMine = ({ listing }: ListedRight): boolean =>
     wallet !== undefined && keyHashOf(listing.sellerAddress) === wallet.keyHash;
@@ -48,15 +50,26 @@ export default function App() {
     .map((listed) => ({ listed, result: check(listed) }))
     .filter(({ result }) => result.backing !== undefined);
   const held = (market?.flows ?? []).filter((flow) => wallet?.rights.includes(flow.rightName));
+  const awaited = stillAwaited(bought, wallet, Date.now());
+  // Once there is nothing to wait for, stop for good: not again on switching back to the account.
+  useEffect(() => {
+    if (bought !== undefined && awaited === undefined) setBought(undefined);
+  }, [bought, awaited]);
 
   const buy = (wanted: ListedRight): void => {
+    const buyer = wallet?.address;
+    const confirmed = (): void => {
+      if (buyer !== undefined) {
+        setBought({ rightName: wanted.listing.rightName, address: buyer, since: Date.now() });
+      }
+    };
     void send("Buy the claim right", async (anticipo, current) => {
       const listed = current.listings.find((other) => idOf(other) === idOf(wanted));
       if (listed === undefined) throw new Error("This right is no longer for sale.");
       const result = check(listed, current, current.now);
       if (!result.ok) throw new Error(PROBLEM_TEXT[result.problem]);
       return anticipo.buy(listed, result.backing.utxo, current.now);
-    });
+    }, confirmed);
   };
 
   const claim = (wanted: Flow): void => {
@@ -120,7 +133,13 @@ export default function App() {
         {wallet !== undefined && (
           <section aria-labelledby="yours">
             <h2 id="yours">Your claim rights</h2>
-            {held.length + mine.length === 0 && (
+            {awaited !== undefined && (
+              <p className="notice" role="status">
+                Your purchase is confirmed. Waiting for your wallet to show the claim right: wallets
+                can take a few minutes to catch up, and this page checks again every 30 seconds.
+              </p>
+            )}
+            {awaited === undefined && held.length + mine.length === 0 && (
               <p className="empty">
                 This wallet holds none yet. Buy one below, or fund a payment to your own address to
                 try it.
