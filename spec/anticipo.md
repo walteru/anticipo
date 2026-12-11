@@ -8,8 +8,9 @@ fixed price; a buyer pays and takes over the right in one atomic transaction,
 then keeps collecting until the end.
 
 Status: the claim and sale rules below, including the Settings pause on
-purchases, are implemented and tested on a local devnet. The frontend is not
-built yet.
+purchases, are implemented, tested on a local devnet and deployed on Preprod.
+The frontend (`../frontend/`) covers every transaction a holder, buyer or
+issuer makes, except Recover.
 
 ## Actors
 

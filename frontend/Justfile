@@ -1,0 +1,27 @@
+# Frontend component (Vite + React)
+# Part of anticipo
+#
+# It imports the off-chain library's build, so build that first; the root's
+# `just build` and `just frontend` do.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+# Serve the app at http://localhost:5173.
+dev: _install
+    @npm run --silent dev
+
+# The whole journey in a real Chrome, on a local devnet that is already
+# running (`just -f ../devnet/Justfile dev`). Set CHROME to its path if it is
+# not found.
+e2e: _install
+    @npm run --silent e2e
+
+clean:
+    @rm -rf node_modules dist

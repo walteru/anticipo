@@ -10,4 +10,6 @@
 export * from "./anticipo.js";
 export * from "./contract.js";
 export * from "./deployment.js";
+export * from "./market.js";
+export * from "./network.js";
 export * from "./settings.js";

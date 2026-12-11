@@ -338,7 +338,11 @@ export class Anticipo {
   };
 
   /** Every live flow that pays to `rightName`. Normally there is exactly one. */
-  findFlows = async (rightName: string): Promise<Flow[]> => {
+  findFlows = async (rightName: string): Promise<Flow[]> =>
+    (await this.fetchFlows()).filter((flow) => flow.rightName === rightName);
+
+  /** Every live flow. */
+  fetchFlows = async (): Promise<Flow[]> => {
     const utxos = await this.provider.fetchAddressUTxOs(this.vestingAddress);
     const flows: Flow[] = [];
     for (const utxo of utxos) {
@@ -355,7 +359,6 @@ export class Anticipo {
         datum.beneficiary.hash === this.rightPolicy &&
         datum.vesting.length === 2 &&
         tag?.policyId === this.rightPolicy &&
-        tag.assetName === rightName &&
         // The rest of the shape the on-chain rules demand; anyone can leave a
         // malformed look-alike at the vesting address.
         tag.total === 0n &&
@@ -364,7 +367,7 @@ export class Anticipo {
         datum.startTime < datum.endTime &&
         datum.endTime < datum.recoveryTime
       ) {
-        flows.push({ utxo, datum, rightName, balance: lovelaceOf(utxo) });
+        flows.push({ utxo, datum, rightName: tag.assetName, balance: lovelaceOf(utxo) });
       }
     }
     return flows;
@@ -429,26 +432,39 @@ export class Anticipo {
   };
 
   /** The listing UTxO of `rightName`, if it is for sale. */
-  findListing = async (rightName: string): Promise<ListedRight | undefined> => {
-    const utxos = await this.provider.fetchAddressUTxOs(
-      this.saleAddress,
-      this.rightUnit(rightName),
-    );
-    const utxo = utxos.find((u) => u.output.plutusData !== undefined);
-    if (utxo === undefined) return undefined;
-    const json = deserializeDatum<PlutusJson>(utxo.output.plutusData!);
-    return {
-      utxo,
-      listing: {
-        sellerAddress: this.addressFromData(field(json, 0)),
-        rightName: field(json, 1).bytes ?? "",
-        price: BigInt(field(json, 2).int ?? 0),
-        minBalance: BigInt(field(json, 3).int ?? 0),
-        endTime: Number(field(json, 4).int),
-        recoveryTime: Number(field(json, 5).int),
-      },
-    };
+  findListing = async (rightName: string): Promise<ListedRight | undefined> =>
+    (await this.fetchListings()).find(({ listing }) => listing.rightName === rightName);
+
+  /**
+   * Every well-formed listing. Being listed promises nothing: see
+   * `checkListing` in ./market.ts for whether a purchase would succeed.
+   */
+  fetchListings = async (): Promise<ListedRight[]> => {
+    const utxos = await this.provider.fetchAddressUTxOs(this.saleAddress);
+    return utxos.flatMap((utxo) => {
+      if (utxo.output.plutusData === undefined) return [];
+      try {
+        const listing = this.decodeListing(utxo.output.plutusData);
+        const unit = this.rightUnit(listing.rightName);
+        const holdsRight = utxo.output.amount.some((a) => a.unit === unit && a.quantity === "1");
+        return holdsRight ? [{ utxo, listing }] : [];
+      } catch {
+        return []; // anyone can leave a malformed UTxO at the sale address
+      }
+    });
   };
+
+  private decodeListing(plutusData: string): Listing {
+    const json = deserializeDatum<PlutusJson>(plutusData);
+    return {
+      sellerAddress: this.addressFromData(field(json, 0)),
+      rightName: field(json, 1).bytes ?? "",
+      price: BigInt(field(json, 2).int ?? 0),
+      minBalance: BigInt(field(json, 3).int ?? 0),
+      endTime: Number(field(json, 4).int),
+      recoveryTime: Number(field(json, 5).int),
+    };
+  }
 
   /**
    * The parts of a purchase of `listed`, backed by `backing`, valid until
@@ -556,6 +572,9 @@ export class Anticipo {
    * compares whole addresses, so the stake part must survive the round trip.
    */
   private addressFromData(json: PlutusJson): string {
+    if (Number(field(json, 0).constructor) !== 0) {
+      throw new Error("The seller is not a key address");
+    }
     const paymentKeyHash = field(field(json, 0), 0).bytes ?? "";
     const stake = field(json, 1);
     if (Number(stake.constructor) !== 0) {

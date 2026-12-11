@@ -10,6 +10,7 @@ anticipo/
 ├── AGENTS.md                   # Guidance for AI coding agents (CLAUDE.md imports it)
 ├── on-chain/                   # Aiken
 ├── off-chain/                  # MeshJS (TypeScript)
+├── frontend/                   # Vite + React (TypeScript)
 ├── devnet/                     # Yaci DevKit (TypeScript)
 ├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
 ├── spec/                       # Protocol specification (plain Markdown)
@@ -22,6 +23,7 @@ anticipo/
 just build    # Build all components (on-chain first, so the blueprint exists)
 just test     # Build the blueprint, then run every component's tests in order
 just clean    # Remove build artifacts
+just frontend # Serve the app on Preprod
 ```
 
 ## Development
@@ -47,6 +49,18 @@ The `off-chain/` directory contains the transaction building and submission logi
 just build-off-chain
 just test-off-chain
 ```
+
+## Frontend
+
+```bash
+just frontend
+```
+
+It builds what it needs and serves the app at <http://localhost:5173>, against our Preprod deployment. It needs `aiken`, `just` and Node 22.12 or later, and **no API key**: it reads the chain through Koios. To use [Demeter](https://demeter.run) or [Blockfrost](https://blockfrost.io), copy `frontend/.env.example` to `frontend/.env.local` and fill in a key. Keys stay in the local server and never reach the browser.
+
+To use it, set a CIP-30 wallet such as [Lace](https://www.lace.io) to Preprod, with some test ada and collateral. You can fund a payment to your own address, collect part of it and sell the right; a second wallet can buy it.
+
+`just -f frontend/Justfile e2e` runs that whole journey in Chrome on a local devnet that is already running (`just -f devnet/Justfile dev`). While that devnet is running, `just frontend` uses it instead of Preprod.
 
 ## contracts-library (beta)
 
