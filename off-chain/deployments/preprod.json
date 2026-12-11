@@ -1,0 +1,24 @@
+{
+  "network": "preprod",
+  "settings": {
+    "seedUtxo": {
+      "txHash": "4b48f4cc893216692c99b7b929d5ce5cdcdfdf08a30767a95a02b3ed856a1542",
+      "outputIndex": 0
+    },
+    "authKeyHash": "bd548d20228d031f13a5484f8daaf1ac58ae5d22c502c988247c4dbe",
+    "applyDelay": 0
+  },
+  "settingsTx": "6d79884ad2341e5365d146c55e001a21c67a0c73785d9a8444182a0ef008cd52",
+  "treasuryKeyHash": "bd548d20228d031f13a5484f8daaf1ac58ae5d22c502c988247c4dbe",
+  "feeLovelace": 1500000,
+  "claimWindowMs": 3600000,
+  "scripts": {
+    "rightPolicy": "a3ae3e4086125cdcd2b0b44078414aeb1b29be0c7b72f382fdcb4ae3",
+    "saleAddress": "addr_test1wpxs8kgsdnmsy9affn3s3xms84tl4vd2qd3vyv4r8qdla7swwaqyg",
+    "vestingAddress": "addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq",
+    "settingsPolicy": "f7cf6f2e97cd512d7f816a465470bb97b23972e13f2adb52ca7ece9d",
+    "settingsAddress": "addr_test1wrmu7mewjlx4zttls94yv4rshwtmywtjuylj4k6jeflva8gjlueem",
+    "treasuryAddress": "addr_test1vz74frfqy2xsx8cn54yylrd27xk93tjaytzs9jvgy37ym0s82ackf"
+  },
+  "registration": "13a11b1cdf5eb9ba7846289ca1b47d74e0a51910f9d483eeef82feb7c0121d3d"
+}

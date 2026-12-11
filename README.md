@@ -62,6 +62,31 @@ The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test
 just test-integration
 ```
 
+## Preprod deployment
+
+Deployed on 2026-12-11, with a fee of 1.5 ada and a claim window of one hour. The full record is [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json).
+
+| | |
+|---|---|
+| Claim right policy ID (and script hash) | `a3ae3e4086125cdcd2b0b44078414aeb1b29be0c7b72f382fdcb4ae3` |
+| Sale address | `addr_test1wpxs8kgsdnmsy9affn3s3xms84tl4vd2qd3vyv4r8qdla7swwaqyg` |
+| Linear vesting address (contracts-library) | `addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq` |
+| Settings policy ID (contracts-library) | `f7cf6f2e97cd512d7f816a465470bb97b23972e13f2adb52ca7ece9d` |
+| Settings address | `addr_test1wrmu7mewjlx4zttls94yv4rshwtmywtjuylj4k6jeflva8gjlueem` |
+| Treasury address | `addr_test1vz74frfqy2xsx8cn54yylrd27xk93tjaytzs9jvgy37ym0s82ackf` |
+
+A complete run, from the deployment to the buyer's last claim:
+
+| Step | Transaction |
+|---|---|
+| Launch Settings | [`6d79884ad2341e53…`](https://preprod.cardanoscan.io/transaction/6d79884ad2341e5365d146c55e001a21c67a0c73785d9a8444182a0ef008cd52) |
+| Register the claim right's credential | [`13a11b1cdf5eb9ba…`](https://preprod.cardanoscan.io/transaction/13a11b1cdf5eb9ba7846289ca1b47d74e0a51910f9d483eeef82feb7c0121d3d) |
+| The issuer funds a 20 ada flow | [`4c70081dc334fec8…`](https://preprod.cardanoscan.io/transaction/4c70081dc334fec8f6b294b8dc66dbf5f40c8a05f1817fbfef553372326b6c46) |
+| The seller claims part of it | [`43ed85f114e91743…`](https://preprod.cardanoscan.io/transaction/43ed85f114e91743fc5a75d3ce3655469ba87e42fab2da73e456154492e0ef25) |
+| The seller lists the right for 15 ada | [`2d3c7d7f8c374ff8…`](https://preprod.cardanoscan.io/transaction/2d3c7d7f8c374ff894b8d67a0d0b2f53abd50d9972bb35b8b2e95ef88cdf65f8) |
+| The buyer buys it: 13.5 ada and the 2.5 ada deposit to the seller, 1.5 ada to the treasury | [`484026f4aa13f159…`](https://preprod.cardanoscan.io/transaction/484026f4aa13f1599c79c82c42767b20fc7200408837543d2650b946cb81db73) |
+| The buyer claims the rest | [`556054074c23d7fb…`](https://preprod.cardanoscan.io/transaction/556054074c23d7fb86bd593f80298778e7e92092b26a2eb7e38fb82b4fd60144) |
+
 ## Deploying and running it
 
 The network is `CARDANO_NETWORK` in [`.env`](.env): **preprod**. A running local devnet wins over it, because it sets `INDEXER_URL` in that file.
@@ -69,7 +94,7 @@ The network is `CARDANO_NETWORK` in [`.env`](.env): **preprod**. A running local
 1. Copy `off-chain/.env.example` to `off-chain/.env.local` and fill in a [Demeter](https://demeter.run) API key for Preprod and the mnemonic of a throwaway wallet. Neither is ever printed or committed.
 2. Build: `just build`.
 3. Fund the first account with about 100 test ada. `just -f off-chain/Justfile cli accounts` prints its address.
-4. Deploy: `just -f off-chain/Justfile deploy`. It launches the Settings instance and registers the claim right's credential, and records them in `off-chain/deployments/preprod.json`, which holds public data only. If it is interrupted, run it again: it continues.
+4. Deploy: `just -f off-chain/Justfile deploy`. It launches the Settings instance and registers the claim right's credential, and records them in `off-chain/deployments/preprod.json`, which holds public data only. If it is interrupted, run it again: it continues. The repository already holds our Preprod deployment, which `demo` uses with any wallet. To make your own, delete that file first.
 5. Run the journey: `just -f off-chain/Justfile demo`. The issuer funds a 10-minute flow, the seller claims part and lists the right, the buyer buys it and claims the rest. Every transaction hash is printed.
 
 The same commands run on a local devnet, with no key and any mnemonic: start it with `just -f devnet/Justfile dev`. After restarting the devnet, delete `off-chain/deployments/devnet.json`.
