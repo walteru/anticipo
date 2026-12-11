@@ -1,38 +1,55 @@
+import { deserializeAddress } from "@meshsdk/core";
+
+import { Anticipo } from "./anticipo.js";
 import { bundledBlueprint, hasBundledBlueprint } from "./contract.js";
 import {
-  createSettingsFromEnv,
-  createProvider,
-  createWalletFromEnv,
-  DEPLOYMENT_FILE,
+  DEMO_TERMS,
+  deployedScripts,
+  type Deployment,
+  deploymentParams,
+  openAnticipo,
+} from "./deployment.js";
+import { balanceOf, fund, Journey, openSession, type Role, ROLES, send, type Session } from "./journey.js";
+import { measureOutputs } from "./min-ada.js";
+import {
+  chainName,
   type ChainEnv,
+  createProvider,
+  createSettingsFromEnv,
+  deploymentPath,
   loadDeployment,
   loadEnv,
-  resolveNetwork,
+  safeMessage,
   saveDeployment,
   topupOnDevnet,
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { measureOutputs } from "./min-ada.js";
-import { launchSettings } from "./settings.js";
+import { launchSettings, settingsRefFor } from "./settings.js";
 
-// Runnable entry point for `just dev` / `npm start` and the Settings commands
-// that pause and unpause Anticipo's purchases. It submits real transactions when the blueprint is bundled and
-// the required environment variables are present, and degrades to guidance
-// otherwise. The blueprint is bundled from ../blueprint/plutus.json before this
-// runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
-//
-//   npm start                                 # status: blueprint + env + settings
-//   npx tsx src/cli.ts settings-init [delayMs] # launch the Settings instance
-//   npx tsx src/cli.ts min-ada                 # least ada per output (read-only)
-//   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
+// Command line for Anticipo: deploy it, run the journey of a claim right, and
+// pause purchases. Commands that send print the chain first and refuse
+// mainnet. The blueprint must have been bundled (`just -f off-chain/Justfile
+// cli <command>` does it).
+
+const USAGE = `Commands:
+  status                     the bundled scripts, the environment and the deployment
+  min-ada                    least ada per output (read-only)
+  accounts                   the issuer's, seller's and buyer's addresses and balances
+  deploy                     launch Settings and register the claim right; safe to repeat
+  fund                       send the seller and the buyer what the demo needs
+  demo [minutes]             create, claim, list, buy and claim again (default: 10 minutes)
+  create <ada> <minutes>     the issuer funds a flow for the seller
+  claim <right> <role>       collect what is released; the role holding the right
+  list <right> <ada>         the seller puts the right up for sale
+  cancel <right>             the seller withdraws the listing
+  buy <right>                the buyer buys the right
+  pause | unpause            stop or resume purchases`;
 
 async function printStatus(): Promise<void> {
   if (!hasBundledBlueprint()) {
     console.log("No blueprint bundled.");
-    console.log(
-      "Build the on-chain component first:  just -f ../on-chain/Justfile build",
-    );
+    console.log("Build the on-chain component first:  just -f ../on-chain/Justfile build");
     return;
   }
 
@@ -49,84 +66,174 @@ async function printStatus(): Promise<void> {
     return;
   }
 
-  const deployment = loadDeployment();
+  console.log(`Chain: ${chainName(env.env)}`);
+  const deployment = loadDeployment(env.env);
   if (deployment === null) {
-    console.log("Environment ready. No Settings instance yet; launch one with:");
-    console.log("  npx tsx src/cli.ts settings-init");
+    console.log("Environment ready. Nothing deployed yet; run the deploy command.");
     return;
   }
-  const { settings } = await createSettingsFromEnv({ env: env.env, deployment });
-  try {
-    const state = await settings.read();
-    console.log(`Settings: pause_protocol = ${state.paused}`);
-    if (state.pending) {
-      const at = new Date(state.pending.applyAfter).toISOString();
-      console.log(`  pending: pause_protocol = ${state.pending.paused} (apply after ${at})`);
-    }
-  } catch (err) {
-    console.log(err instanceof Error ? err.message : String(err));
+  for (const [name, value] of Object.entries(deployment.scripts)) console.log(`  ${name}: ${value}`);
+  const { settings } = await createSettingsFromEnv({
+    env: env.env,
+    deployment: deployment.settings,
+  });
+  const state = await settings.read();
+  console.log(`Settings: pause_protocol = ${state.paused}`);
+  if (state.pending) {
+    const at = new Date(state.pending.applyAfter).toISOString();
+    console.log(`  pending: pause_protocol = ${state.pending.paused} (apply after ${at})`);
   }
 }
 
 function requireEnv(): ChainEnv {
   if (!hasBundledBlueprint()) {
     throw new Error(
-      "No blueprint bundled. Build on-chain first: " +
-        "just -f ../on-chain/Justfile build",
+      "No blueprint bundled. Build on-chain first: just -f ../on-chain/Justfile build",
     );
   }
   const env = loadEnv();
   if (!env.ok) {
-    throw new Error(
-      `Missing required configuration: ${env.missing.join(", ")}. ` +
-        "See .env.example.",
-    );
+    throw new Error(`Missing required configuration: ${env.missing.join(", ")}. See .env.example.`);
   }
   return env.env;
 }
 
-async function connect(): ReturnType<typeof createSettingsFromEnv> {
+/** The environment, for a command that sends transactions. */
+function requireSendingEnv(): ChainEnv {
   const env = requireEnv();
-  const deployment = loadDeployment();
-  if (deployment === null) {
-    throw new Error(
-      `No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: ` +
-        "npx tsx src/cli.ts settings-init",
-    );
+  if (env.network === "mainnet") {
+    throw new Error("This command line does not send transactions on mainnet.");
   }
-  return createSettingsFromEnv({ env, deployment });
+  console.log(`Chain: ${chainName(env)}`);
+  return env;
 }
 
-async function settingsInit(applyDelay: number): Promise<void> {
-  const env = requireEnv();
-  const { wallet, provider } = await createWalletFromEnv(env);
+function requireDeployment(env: ChainEnv): Deployment {
+  const deployment = loadDeployment(env);
+  if (deployment === null) {
+    throw new Error(`Nothing deployed (${deploymentPath(env)} is missing). Run the deploy command.`);
+  }
+  return deployment;
+}
 
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
-  const address = await wallet.getChangeAddress();
-  if (await topupOnDevnet(provider, address, "10000")) {
-    console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
+async function openJourney(): Promise<{ session: Session; journey: Journey }> {
+  const env = requireSendingEnv();
+  const deployment = requireDeployment(env);
+  const session = await openSession(env);
+  return { session, journey: new Journey(session, deployment) };
+}
+
+/** Launch Settings and derive the rest of the deployment from it. */
+async function launch(env: ChainEnv, session: Session): Promise<Deployment> {
+  const { provider, network, networkId, accounts } = session;
+  const { wallet, address } = accounts.issuer;
+  if (await topupOnDevnet(provider, address, "200")) {
+    console.log(`Funded ${address} from the devnet faucet.`);
+    await waitForFunds(session);
+  }
+  const { built, deployment: settings } = await launchSettings({ provider, wallet, network });
+  const terms = {
+    treasuryKeyHash: deserializeAddress(address).pubKeyHash,
+    ...DEMO_TERMS,
+  };
+  const ref = settingsRefFor(settings, networkId);
+  const anticipo = new Anticipo({
+    provider,
+    network,
+    networkId,
+    wallet,
+    params: deploymentParams(terms),
+    settings: ref,
+  });
+  const deployment: Deployment = {
+    network: chainName(env),
+    settings,
+    settingsTx: built.txHash,
+    ...terms,
+    scripts: deployedScripts(anticipo, ref),
+  };
+  // Recorded before it is submitted: losing it would lose the instance.
+  await send(session, "issuer", "settings", built, () => saveDeployment(env, deployment));
+  return deployment;
+}
+
+async function waitForFunds(session: Session): Promise<void> {
+  const { provider, accounts } = session;
+  for (let i = 0; i < 60; i++) {
+    if ((await balanceOf(provider, accounts.issuer.address)) > 0n) return;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error("The devnet faucet did not fund the issuer in time");
+}
+
+/** The ledger's refusal to register a credential twice. */
+const ALREADY_REGISTERED = /StakeKeyRegistered/;
+
+/**
+ * Register the claim right's stake credential. The credential does not depend
+ * on the deployment's terms, so another deployment may have done it already.
+ */
+async function register(session: Session, anticipo: Anticipo): Promise<string> {
+  try {
+    return await send(session, "issuer", "register", await anticipo.register());
+  } catch (err) {
+    if (!ALREADY_REGISTERED.test(safeMessage(err))) throw err;
+    console.log("register: the credential was already registered");
+    return "already registered";
+  }
+}
+
+async function deploy(): Promise<void> {
+  const env = requireSendingEnv();
+  const session = await openSession(env);
+  const { provider, network, networkId, accounts } = session;
+
+  let deployment = loadDeployment(env);
+  if (deployment === null) {
+    deployment = await launch(env, session);
+  } else {
+    console.log(`Already launched; see ${deploymentPath(env)}.`);
+    try {
+      await waitForTx(provider, deployment.settingsTx);
+    } catch (err) {
+      throw new Error(
+        `Settings (${deployment.settingsTx}) is not on chain. If an explorer does not show it ` +
+          `either, delete ${deploymentPath(env)} and deploy again.`,
+        { cause: err },
+      );
+    }
   }
 
-  const { built, deployment } = await launchSettings({
-    provider,
-    wallet,
-    network: await resolveNetwork(env, provider),
-    applyDelay,
-  });
-  await built.sign();
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
-  saveDeployment(deployment);
+  if (deployment.registration === undefined) {
+    const anticipo = openAnticipo(deployment, {
+      provider,
+      network,
+      networkId,
+      wallet: accounts.issuer.wallet,
+    });
+    deployment = { ...deployment, registration: await register(session, anticipo) };
+    saveDeployment(env, deployment);
+  }
 
-  console.log("Settings launched with pause_protocol = false.");
-  console.log(`  tx: ${txHash}`);
-  console.log(`  saved to ${DEPLOYMENT_FILE}; the sale script is bound to it.`);
+  console.log(`Deployed; recorded in ${deploymentPath(env)}:`);
+  for (const [name, value] of Object.entries(deployment.scripts)) console.log(`  ${name}: ${value}`);
+}
+
+async function printAccounts(): Promise<void> {
+  const { provider, accounts } = await openSession(requireEnv());
+  for (const role of ROLES) {
+    const { address } = accounts[role];
+    const lovelace = await balanceOf(provider, address);
+    console.log(`${role.padEnd(7)} ${address}  ${Number(lovelace) / 1e6} ada`);
+  }
 }
 
 async function setPaused(paused: boolean): Promise<void> {
-  const { settings, provider, wallet } = await connect();
+  const env = requireSendingEnv();
+  const { settings, provider, wallet } = await createSettingsFromEnv({
+    env,
+    deployment: requireDeployment(env).settings,
+  });
   const address = await wallet.getChangeAddress();
 
   // The settings validator rejects a proposal that doesn't change the value.
@@ -163,23 +270,51 @@ async function setPaused(paused: boolean): Promise<void> {
   console.log(`  tx: ${applyTx}`);
 }
 
-/** Flat fee per sale, in lovelace. */
-const FEE_LOVELACE = 1_500_000n;
-
 /** Print each output's minimum on the connected network. Sends nothing. */
 async function printMinAda(): Promise<void> {
   const env = requireEnv();
   const { coinsPerUtxoSize, epoch } = await createProvider(env.provider).fetchProtocolParameters();
-  const source = env.provider.kind === "yaci" ? "local devnet" : `${env.network} (Demeter)`;
-  console.log(`${source}: ${coinsPerUtxoSize} lovelace per byte, epoch ${epoch} (${new Date().toISOString()})`);
-  console.table(
-    measureOutputs(coinsPerUtxoSize, FEE_LOVELACE).map(({ output, minimum, amount }) => ({
-      output,
-      minimum: Number(minimum),
-      amount: Number(amount),
-      margin: Number(amount - minimum),
-    })),
+  const source = chainName(env);
+  console.log(
+    `${source}: ${coinsPerUtxoSize} lovelace per byte, epoch ${epoch} (${new Date().toISOString()})`,
   );
+  console.table(
+    measureOutputs(coinsPerUtxoSize, BigInt(DEMO_TERMS.feeLovelace)).map(
+      ({ output, minimum, amount }) => ({
+        output,
+        minimum: Number(minimum),
+        amount: Number(amount),
+        margin: Number(amount - minimum),
+      }),
+    ),
+  );
+}
+
+/** The argument at `index`, or the usage error. */
+function required(args: string[], index: number): string {
+  const value = args[index];
+  if (value === undefined) throw new Error(USAGE);
+  return value;
+}
+
+/** A positive number of minutes. */
+function minutesFrom(text: string): number {
+  const minutes = Number(text);
+  if (!Number.isFinite(minutes) || minutes <= 0) throw new Error(`Not a duration: ${text}`);
+  return minutes;
+}
+
+/** An ada amount, such as "2.5", in lovelace. */
+function lovelaceFrom(text: string): bigint {
+  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(text);
+  if (match === null) throw new Error(`Not an ada amount: ${text}`);
+  return BigInt(match[1]! + (match[2] ?? "").padEnd(6, "0"));
+}
+
+function roleFrom(text: string): Role {
+  const role = ROLES.find((r) => r === text);
+  if (role === undefined) throw new Error(`Not a role: ${text} (${ROLES.join(", ")})`);
+  return role;
 }
 
 async function main(): Promise<void> {
@@ -188,34 +323,59 @@ async function main(): Promise<void> {
   switch (command) {
     case undefined:
     case "status":
-      await printStatus();
-      break;
-    case "settings-init": {
-      const delay = Number(args[0] ?? "0");
-      if (!Number.isSafeInteger(delay) || delay < 0) {
-        throw new Error("usage: settings-init [applyDelayMs]");
-      }
-      await settingsInit(delay);
-      break;
-    }
+      return printStatus();
     case "min-ada":
-      await printMinAda();
-      break;
+      return printMinAda();
+    case "accounts":
+      return printAccounts();
+    case "deploy":
+      return deploy();
+    case "fund":
+      return fund(await openSession(requireSendingEnv()));
+    case "demo": {
+      const minutes = minutesFrom(args[0] ?? "10");
+      const { session, journey } = await openJourney();
+      await fund(session);
+      return journey.demo(minutes);
+    }
+    case "create": {
+      const lovelace = lovelaceFrom(required(args, 0));
+      const minutes = minutesFrom(required(args, 1));
+      await (await openJourney()).journey.create(lovelace, minutes);
+      return;
+    }
+    case "claim": {
+      const right = required(args, 0);
+      const role = roleFrom(required(args, 1));
+      await (await openJourney()).journey.claim(role, right);
+      return;
+    }
+    case "list": {
+      const right = required(args, 0);
+      const price = lovelaceFrom(required(args, 1));
+      await (await openJourney()).journey.list(right, price);
+      return;
+    }
+    case "cancel": {
+      const right = required(args, 0);
+      await (await openJourney()).journey.cancel(right);
+      return;
+    }
+    case "buy": {
+      const right = required(args, 0);
+      await (await openJourney()).journey.buy(right);
+      return;
+    }
     case "pause":
-      await setPaused(true);
-      break;
+      return setPaused(true);
     case "unpause":
-      await setPaused(false);
-      break;
+      return setPaused(false);
     default:
-      throw new Error(
-        `Unknown command "${command}". ` +
-          "Use: status | settings-init | min-ada | pause | unpause",
-      );
+      throw new Error(`Unknown command "${command}".\n${USAGE}`);
   }
 }
 
 main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+  console.error(safeMessage(err));
   process.exit(1);
 });

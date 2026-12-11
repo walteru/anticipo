@@ -4,7 +4,7 @@
 # The Settings validator the sale script reads is not built here: it ships
 # precompiled in @contracts-library/meshjs. Deploy and update it from the
 # off-chain component (from the project root):
-#   just -f off-chain/Justfile settings-init
+#   just -f off-chain/Justfile deploy
 #   just -f off-chain/Justfile pause
 #   just -f off-chain/Justfile unpause
 

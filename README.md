@@ -50,13 +50,7 @@ just test-off-chain
 
 ## contracts-library (beta)
 
-Anticipo reuses two contracts from IOG's [contracts-library](https://github.com/input-output-hk/contracts-library), unmodified: **linear vesting** holds each flow, and a **Settings** instance pauses purchases: while its `pause_protocol` flag is `true`, the `sale` script refuses every purchase, while claiming and withdrawing a listing keep working. See [`spec/anticipo.md`](spec/anticipo.md). The Settings validator ships precompiled in `@contracts-library/meshjs`, so it isn't in `blueprint/plutus.json`. Drive it from the off-chain component:
-
-```bash
-just -f off-chain/Justfile settings-init          # launch Settings (unpaused); saves settings.json
-just -f off-chain/Justfile pause                  # purchases now fail
-just -f off-chain/Justfile unpause
-```
+Anticipo reuses two contracts from IOG's [contracts-library](https://github.com/input-output-hk/contracts-library), unmodified: **linear vesting** holds each flow, and a **Settings** instance pauses purchases: while its `pause_protocol` flag is `true`, the `sale` script refuses every purchase, while claiming and withdrawing a listing keep working. See [`spec/anticipo.md`](spec/anticipo.md). The Settings validator ships precompiled in `@contracts-library/meshjs`, so it isn't in `blueprint/plutus.json`. Pause and resume purchases with `just -f off-chain/Justfile pause` and `unpause`.
 
 The library is pre-release and not audited: its behavior and script hashes may change between v0.x versions.
 
@@ -68,11 +62,34 @@ The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test
 just test-integration
 ```
 
-## Network
+## Deploying and running it
 
-The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:
+The network is `CARDANO_NETWORK` in [`.env`](.env): **preprod**. A running local devnet wins over it, because it sets `INDEXER_URL` in that file.
 
-```bash
-CARDANO_NETWORK=preview
-```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+1. Copy `off-chain/.env.example` to `off-chain/.env.local` and fill in a [Demeter](https://demeter.run) API key for Preprod and the mnemonic of a throwaway wallet. Neither is ever printed or committed.
+2. Build: `just build`.
+3. Fund the first account with about 100 test ada. `just -f off-chain/Justfile cli accounts` prints its address.
+4. Deploy: `just -f off-chain/Justfile deploy`. It launches the Settings instance and registers the claim right's credential, and records them in `off-chain/deployments/preprod.json`, which holds public data only. If it is interrupted, run it again: it continues.
+5. Run the journey: `just -f off-chain/Justfile demo`. The issuer funds a 10-minute flow, the seller claims part and lists the right, the buyer buys it and claims the rest. Every transaction hash is printed.
+
+The same commands run on a local devnet, with no key and any mnemonic: start it with `just -f devnet/Justfile dev`. After restarting the devnet, delete `off-chain/deployments/devnet.json`.
+
+### Command line
+
+`just -f off-chain/Justfile cli <command>`, where `<right>` is the claim right's name that `create` and `demo` print:
+
+| Command | What it does |
+|---|---|
+| `status`, `accounts`, `min-ada` | Read-only: the deployment, the wallets, the least ada per output |
+| `deploy` | Launch Settings and register the claim right's credential |
+| `fund` | Send the seller and the buyer what the demo needs |
+| `demo [minutes]` | The whole journey |
+| `create <ada> <minutes>` | The issuer funds a flow for the seller |
+| `claim <right> <seller or buyer>` | Collect what is released |
+| `list <right> <ada>`, `cancel <right>` | Put the right up for sale, or withdraw it |
+| `buy <right>` | Buy it |
+| `pause`, `unpause` | Stop or resume purchases |
+
+If `demo` is interrupted, continue from its last confirmed step with the single commands.
+
+A deployment's scripts depend on its Settings instance, treasury, fee (1.5 ada) and claim window (one hour): changing any of them moves the sale address. The commands refuse to run if the build no longer matches the recorded addresses.

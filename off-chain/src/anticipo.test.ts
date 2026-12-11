@@ -1,7 +1,7 @@
 import { minCoin, pubKeyAddress, serializeAddressObj, toUtxo, type UTxO } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { Anticipo, type AnticipoParams, type Flow, FLOW_MIN_LOVELACE, MIN_PROCEEDS_LOVELACE } from "./anticipo.js";
+import { Anticipo, type AnticipoParams, type Flow, FLOW_MIN_LOVELACE, MIN_PROCEEDS_LOVELACE, PURCHASE_TTL_MS } from "./anticipo.js";
 import { measureOutputs, outputsOf } from "./min-ada.js";
 import { hasBundledBlueprint, type SettingsRef } from "./contract.js";
 import { settingsRefFor } from "./settings.js";
@@ -120,5 +120,22 @@ function offline(settings: SettingsRef): Anticipo {
         recoveryTime: 2,
       }),
     ).rejects.toThrow(/at least 2000000 lovelace/);
+  });
+
+  it("keeps a purchase within the sale script's limit", () => {
+    const anticipo = offline(settingsRef(0));
+    const listing = {
+      sellerAddress: "",
+      rightName: "",
+      price: 0n,
+      minBalance: 0n,
+      endTime: 0,
+      recoveryTime: 10_000_000,
+    };
+    const limit = 10_000_000 - PARAMS.claimWindowMs;
+    expect(anticipo.purchaseDeadline(listing, 1_000_000)).toBe(1_000_000 + PURCHASE_TTL_MS);
+    // Two minutes before the limit a purchase is still possible.
+    expect(anticipo.purchaseDeadline(listing, limit - 120_000)).toBeLessThan(limit);
+    expect(() => anticipo.purchaseDeadline(listing, limit)).toThrow(/too late/);
   });
 });

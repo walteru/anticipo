@@ -32,3 +32,6 @@ Thumbs.db
 /devnet/.yaci-devnet.log
 /devnet/logs/
 /devnet/yaci-cli.history
+
+# A devnet deployment lasts as long as the devnet
+/off-chain/deployments/devnet.json

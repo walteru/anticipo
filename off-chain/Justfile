@@ -30,23 +30,26 @@ test: _install
 dev: _install
     npm run start
 
-# Launch the Settings instance (pause_protocol = false), owned by your wallet's
-# key, and save it to settings.json. The sale script is bound to it. <delay> is the
-# minimum ms between proposing a change and applying it.
-settings-init delay="0": _install
-    npx tsx src/cli.ts settings-init {{delay}}
+# Run a command of the command line; without one, print the status. See
+# "Command line" in ../README.md.
+cli *args: _install
+    @npm run --silent bundle-blueprint
+    @npx tsx src/cli.ts {{args}}
 
 # Least ada per output on the configured network, against what Anticipo sends.
-min-ada: _install
-    @npx tsx src/cli.ts min-ada
+min-ada: (cli "min-ada")
+
+# Launch Settings and register the claim right, as ../README.md describes.
+deploy: (cli "deploy")
+
+# Create a flow, claim part of it, sell the right and claim the rest.
+demo minutes="10": (cli "demo" minutes)
 
 # Pause purchases: propose pause_protocol = true, then apply it.
-pause: _install
-    npx tsx src/cli.ts pause
+pause: (cli "pause")
 
 # Unpause purchases: propose pause_protocol = false, then apply it.
-unpause: _install
-    npx tsx src/cli.ts unpause
+unpause: (cli "unpause")
 
 clean:
     @rm -rf node_modules dist

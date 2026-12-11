@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { config as loadDotenv } from "dotenv";
 import {
@@ -9,6 +10,7 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
+import type { Deployment } from "./deployment.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
@@ -156,23 +158,65 @@ export async function resolveNetwork(
   });
 }
 
-/**
- * Where the Settings deployment is persisted. It names public chain data (a
- * seed UTxO and a key hash), so committing it is safe; it is per network, and
- * a reset devnet needs a fresh `just settings-init`.
- */
-export const DEPLOYMENT_FILE = "settings.json";
-
-export function loadDeployment(path = DEPLOYMENT_FILE): SettingsDeployment | null {
-  if (!existsSync(path)) return null;
-  return JSON.parse(readFileSync(path, "utf-8")) as SettingsDeployment;
+/** What to call the chain in use: a local devnet is not the network `.env` names. */
+export function chainName(env: ChainEnv): string {
+  return env.provider.kind === "yaci" ? "devnet" : env.network;
 }
 
-export function saveDeployment(
-  deployment: SettingsDeployment,
-  path = DEPLOYMENT_FILE,
-): void {
+/**
+ * Where a chain's deployment is recorded. Public networks' files are
+ * committed; a devnet's lasts as long as the devnet. DEPLOYMENTS_DIR moves
+ * them, for tests.
+ */
+export function deploymentPath(env: ChainEnv): string {
+  return join(process.env.DEPLOYMENTS_DIR ?? "deployments", `${chainName(env)}.json`);
+}
+
+export function loadDeployment(env: ChainEnv): Deployment | null {
+  const path = deploymentPath(env);
+  if (!existsSync(path)) return null;
+  return JSON.parse(readFileSync(path, "utf-8")) as Deployment;
+}
+
+export function saveDeployment(env: ChainEnv, deployment: Deployment): void {
+  const path = deploymentPath(env);
+  mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(deployment, null, 2)}\n`);
+}
+
+function textOf(value: unknown): string {
+  if (value instanceof Error) {
+    // Mesh's errors keep the ledger's reason in their cause.
+    return value.cause === undefined ? value.message : `${value.message} ${textOf(value.cause)}`;
+  }
+  return typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+}
+
+/**
+ * An error as text that is safe to print: a provider's error may quote its
+ * URL, and Demeter's carries the API key in the hostname.
+ */
+export function safeMessage(err: unknown): string {
+  const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
+  const text = textOf(err);
+  return apiKey ? text.replaceAll(apiKey, "<redacted>") : text;
+}
+
+/** The wallet of one account of the environment's mnemonic. */
+export async function createWallet(
+  env: ChainEnv,
+  provider: ChainProvider,
+  accountIndex = 0,
+): Promise<MeshWallet> {
+  const wallet = new MeshWallet({
+    networkId: env.networkId,
+    fetcher: provider,
+    submitter: provider,
+    key: { type: "mnemonic", words: env.mnemonic },
+    accountIndex,
+  });
+  await wallet.init();
+  return wallet;
 }
 
 /**
@@ -188,14 +232,7 @@ export async function createWalletFromEnv(env: ChainEnv): Promise<{
   // 10 s), and a submit clears that cache, so the next build sees the UTxOs
   // the last one spent as gone.
   const provider = createProvider(env.provider);
-  const wallet = new MeshWallet({
-    networkId: env.networkId,
-    fetcher: provider,
-    submitter: provider,
-    key: { type: "mnemonic", words: env.mnemonic },
-  });
-  await wallet.init();
-  return { wallet, provider };
+  return { wallet: await createWallet(env, provider), provider };
 }
 
 /**
@@ -232,7 +269,7 @@ export async function waitForTx(
   provider: ChainProvider,
   txHash: string,
   address?: string,
-  timeoutMs = 180_000,
+  timeoutMs = 300_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

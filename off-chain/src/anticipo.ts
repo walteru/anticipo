@@ -76,8 +76,11 @@ export const FLOW_MIN_LOVELACE = 2_000_000n;
 /** Least a sale leaves the seller after the fee; enough for an output of its own. */
 export const MIN_PROCEEDS_LOVELACE = 1_000_000n;
 
-/** How long a purchase stays valid. It needs an upper bound on-chain. */
-export const PURCHASE_TTL_MS = 120_000;
+/**
+ * How long a purchase stays valid: it needs an upper bound on-chain, and time
+ * to be signed by hand and reach a block on a public network.
+ */
+export const PURCHASE_TTL_MS = 300_000;
 
 export type AnticipoProvider = ProtocolProvider;
 
@@ -497,6 +500,18 @@ export class Anticipo {
     return utxo;
   };
 
+  /**
+   * Until when a purchase made `now` can be valid: `PURCHASE_TTL_MS`, or less
+   * if the sale script's own limit, the claim window before the flow's
+   * recovery time, comes first. Throws once that limit has passed.
+   */
+  purchaseDeadline(listing: Listing, now: number): number {
+    // The limit itself is excluded, and validity is counted in whole seconds.
+    const last = listing.recoveryTime - this.params.claimWindowMs - 1000;
+    if (last <= now) throw new Error("It is too late to buy this right.");
+    return Math.min(now + PURCHASE_TTL_MS, last);
+  }
+
   /** Buy a listed right. The wallet pays the price and receives the right. */
   buy = async (listed: ListedRight, backing: UTxO, now: number): Promise<BuiltTx> => {
     const { changeAddress } = await this.builder.readPayer(this.wallet);
@@ -505,7 +520,7 @@ export class Anticipo {
         listed,
         backing,
         await this.findSettings(),
-        now + PURCHASE_TTL_MS,
+        this.purchaseDeadline(listed.listing, now),
         changeAddress,
       ),
       { payer: this.wallet },

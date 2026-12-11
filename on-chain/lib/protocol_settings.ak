@@ -7,7 +7,7 @@ use contracts_library/settings/utils.{get_settings_datum}
 // the `@contracts-library/meshjs` npm package, which the off-chain component
 // uses to deploy and update it (from the project root):
 //
-//   just -f off-chain/Justfile settings-init   # launch it (pause_protocol = false)
+//   just -f off-chain/Justfile deploy          # launch it (pause_protocol = false)
 //   just -f off-chain/Justfile pause           # set pause_protocol = true
 //   just -f off-chain/Justfile unpause         # set pause_protocol = false
 //

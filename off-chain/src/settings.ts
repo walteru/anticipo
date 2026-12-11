@@ -250,7 +250,7 @@ export class ProtocolSettings {
     if (utxo === undefined) {
       throw new Error(
         `Settings UTxO not found at ${this.ref.address}. ` +
-          "Launch it first (`just settings-init`).",
+          "Launch it first (`just deploy`).",
       );
     }
     return { utxo, ...decodeSettings(utxo.output.plutusData!) };

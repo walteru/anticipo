@@ -24,7 +24,6 @@ import {
   type AnticipoParams,
   type Flow,
   FLOW_MIN_LOVELACE,
-  PURCHASE_TTL_MS,
 } from "./anticipo.js";
 import { hasBundledBlueprint } from "./contract.js";
 import { measureOutputs } from "./min-ada.js";
@@ -364,7 +363,7 @@ type Party = { wallet: MeshWallet; address: string; anticipo: Anticipo };
           listed,
           afterPartial.utxo,
           await carla.anticipo.findSettings(),
-          now + PURCHASE_TTL_MS,
+          carla.anticipo.purchaseDeadline(listed.listing, now),
           carla.address,
         ),
         claimParts({
@@ -379,7 +378,7 @@ type Party = { wallet: MeshWallet; address: string; anticipo: Anticipo };
         .filter((part) => !(typeof part === "object" && part !== null && "kind" in part && part.kind === "validity"));
       return carla.anticipo.buildParts([
         ...parts,
-        validity({ from: now, until: now + PURCHASE_TTL_MS }),
+        validity({ from: now, until: carla.anticipo.purchaseDeadline(listed.listing, now) }),
       ]);
     });
 
@@ -392,7 +391,7 @@ type Party = { wallet: MeshWallet; address: string; anticipo: Anticipo };
         listed,
         afterPartial.utxo,
         await carla.anticipo.findSettings(),
-        (await chainTime(provider)) + PURCHASE_TTL_MS,
+        carla.anticipo.purchaseDeadline(listed.listing, await chainTime(provider)),
         beto.address,
       );
       return carla.anticipo.buildParts(parts.filter((_, i) => i !== parts.length - 2));
